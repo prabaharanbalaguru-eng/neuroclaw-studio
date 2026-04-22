@@ -1,0 +1,25 @@
+{
+  "framework": "nextjs",
+  "buildCommand": "npx prisma generate && next build",
+  "devCommand": "next dev",
+  "installCommand": "npm install",
+  "outputDirectory": ".next",
+  "env": {
+    "DATABASE_URL": "@neuroclaw-database-url",
+    "NEXTAUTH_SECRET": "@neuroclaw-nextauth-secret",
+    "ANTHROPIC_API_KEY": "@neuroclaw-anthropic-key"
+  },
+  "headers": [
+    {
+      "source": "/api/(.*)",
+      "headers": [
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "X-Frame-Options", "value": "DENY" }
+      ]
+    }
+  ],
+  "rewrites": [
+    { "source": "/claw/:link", "destination": "/claw/:link" }
+  ],
+  "regions": ["fra1", "iad1"]
+}

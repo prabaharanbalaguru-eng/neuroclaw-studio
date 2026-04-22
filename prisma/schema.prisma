@@ -1,0 +1,278 @@
+// prisma/schema.prisma
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Auth ───────────────────────────────────────────────────────────────────
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  name          String?
+  password      String
+  image         String?
+  role          UserRole  @default(USER)
+  plan          Plan      @default(FREE)
+  apiKey        String?   @unique @default(cuid())
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  swarms        Swarm[]
+  rules         SymbolicRule[]
+  sessions      Session[]
+  accounts      Account[]
+  executions    Execution[]
+
+  @@index([email])
+  @@map("users")
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+  user              User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
+
+// ─── Swarms ─────────────────────────────────────────────────────────────────
+
+model Swarm {
+  id          String       @id @default(cuid())
+  name        String
+  description String?      @db.Text
+  isPublic    Boolean      @default(false)
+  forks       Int          @default(0)
+  stars       Int          @default(0)
+  runtime     RuntimeType  @default(LANGGRAPH)
+  status      SwarmStatus  @default(DRAFT)
+  clawLink    String?      @unique
+  thumbnail   String?
+  tags        String[]     @default([])
+  userId      String
+  forkedFrom  String?
+
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agents      Agent[]
+  connections AgentConnection[]
+  executions  Execution[]
+  rules       SwarmRule[]
+  versions    SwarmVersion[]
+
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  @@index([userId])
+  @@index([isPublic])
+  @@index([clawLink])
+  @@map("swarms")
+}
+
+model SwarmVersion {
+  id        String   @id @default(cuid())
+  swarmId   String
+  version   Int
+  snapshot  Json     // full swarm state snapshot
+  message   String?
+  createdAt DateTime @default(now())
+
+  swarm     Swarm    @relation(fields: [swarmId], references: [id], onDelete: Cascade)
+
+  @@index([swarmId])
+  @@map("swarm_versions")
+}
+
+// ─── Agents ─────────────────────────────────────────────────────────────────
+
+model Agent {
+  id           String       @id @default(cuid())
+  swarmId      String
+  label        String
+  type         AgentType
+  agentKind    AgentKind
+  model        String       @default("claude-sonnet-4-20250514")
+  systemPrompt String?      @db.Text
+  tools        String[]     @default([])
+  positionX    Float
+  positionY    Float
+  config       Json         @default("{}")
+  status       AgentStatus  @default(IDLE)
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  swarm        Swarm        @relation(fields: [swarmId], references: [id], onDelete: Cascade)
+  outgoing     AgentConnection[] @relation("SourceAgent")
+  incoming     AgentConnection[] @relation("TargetAgent")
+  execLogs     ExecutionStep[]
+
+  @@index([swarmId])
+  @@map("agents")
+}
+
+model AgentConnection {
+  id       String  @id @default(cuid())
+  swarmId  String
+  sourceId String
+  targetId String
+  label    String? @default("data")
+  config   Json    @default("{}")
+
+  swarm    Swarm   @relation(fields: [swarmId], references: [id], onDelete: Cascade)
+  source   Agent   @relation("SourceAgent", fields: [sourceId], references: [id], onDelete: Cascade)
+  target   Agent   @relation("TargetAgent", fields: [targetId], references: [id], onDelete: Cascade)
+
+  @@unique([sourceId, targetId])
+  @@index([swarmId])
+  @@map("agent_connections")
+}
+
+// ─── Symbolic Rules ─────────────────────────────────────────────────────────
+
+model SymbolicRule {
+  id          String      @id @default(cuid())
+  name        String
+  description String?     @db.Text
+  category    RuleCategory
+  code        String      @db.Text  // IF ... THEN ... rule body
+  isActive    Boolean     @default(true)
+  isGlobal    Boolean     @default(false) // applies to all swarms
+  userId      String
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  swarmRules  SwarmRule[]
+  violations  RuleViolation[]
+
+  @@index([userId])
+  @@map("symbolic_rules")
+}
+
+model SwarmRule {
+  id       String       @id @default(cuid())
+  swarmId  String
+  ruleId   String
+  isActive Boolean      @default(true)
+
+  swarm    Swarm        @relation(fields: [swarmId], references: [id], onDelete: Cascade)
+  rule     SymbolicRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+
+  @@unique([swarmId, ruleId])
+  @@map("swarm_rules")
+}
+
+// ─── Executions ─────────────────────────────────────────────────────────────
+
+model Execution {
+  id          String          @id @default(cuid())
+  swarmId     String
+  userId      String
+  status      ExecutionStatus @default(RUNNING)
+  mode        ExecutionMode   @default(NORMAL)
+  runtime     RuntimeType
+  totalSteps  Int             @default(0)
+  totalTokens Int             @default(0)
+  rulesFired  Int             @default(0)
+  durationMs  Int?
+  error       String?         @db.Text
+  summary     String?         @db.Text
+  startedAt   DateTime        @default(now())
+  completedAt DateTime?
+
+  swarm       Swarm           @relation(fields: [swarmId], references: [id], onDelete: Cascade)
+  user        User            @relation(fields: [userId], references: [id])
+  steps       ExecutionStep[]
+  violations  RuleViolation[]
+
+  @@index([swarmId])
+  @@index([userId])
+  @@map("executions")
+}
+
+model ExecutionStep {
+  id          String    @id @default(cuid())
+  executionId String
+  agentId     String
+  phase       Phase
+  stepIndex   Int
+  input       String?   @db.Text
+  output      String?   @db.Text
+  tokensUsed  Int       @default(0)
+  durationMs  Int?
+  metadata    Json      @default("{}")
+  createdAt   DateTime  @default(now())
+
+  execution   Execution @relation(fields: [executionId], references: [id], onDelete: Cascade)
+  agent       Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([executionId])
+  @@map("execution_steps")
+}
+
+model RuleViolation {
+  id          String       @id @default(cuid())
+  executionId String
+  ruleId      String
+  agentId     String?
+  severity    Severity     @default(WARNING)
+  message     String       @db.Text
+  context     Json         @default("{}")
+  resolvedAt  DateTime?
+  createdAt   DateTime     @default(now())
+
+  execution   Execution    @relation(fields: [executionId], references: [id], onDelete: Cascade)
+  rule        SymbolicRule @relation(fields: [ruleId], references: [id])
+
+  @@index([executionId])
+  @@map("rule_violations")
+}
+
+// ─── Enums ───────────────────────────────────────────────────────────────────
+
+enum UserRole  { USER ADMIN }
+enum Plan      { FREE PRO ENTERPRISE }
+enum SwarmStatus { DRAFT ACTIVE ARCHIVED }
+enum RuntimeType { LANGGRAPH CREWAI OPENCLAW CUSTOM }
+enum AgentType { NEURAL SYMBOLIC HYBRID }
+enum AgentKind { RESEARCHER PLANNER CODER VALIDATOR ORCHESTRATOR MEMORY CRITIC CUSTOM }
+enum AgentStatus { IDLE RUNNING DONE ERROR }
+enum RuleCategory { SECURITY COMPLIANCE QUALITY PERFORMANCE SAFETY }
+enum ExecutionStatus { RUNNING COMPLETED FAILED CANCELLED }
+enum ExecutionMode { NORMAL CHAOS_TEST DRY_RUN }
+enum Phase { NEURAL SYMBOLIC EXECUTE OUTPUT }
+enum Severity { INFO WARNING ERROR CRITICAL }

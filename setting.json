@@ -1,0 +1,7 @@
+{
+  "claudeCode.environmentVariables": [
+    { "name": "ANTHROPIC_BASE_URL", "value": "http://127.0.0.1:11434" },
+    { "name": "ANTHROPIC_AUTH_TOKEN", "value": "ollama" }
+  ],
+  "claudeCode.disableLoginPrompt": true
+}
